@@ -46,6 +46,12 @@ export function buildApp(
     if (err instanceof z.ZodError) {
       return reply.status(400).send({ error: { code: 'BAD_REQUEST', message: z.prettifyError(err) } });
     }
+    // Fastify's own client errors (bad URL, unsupported content-type, …) keep their 4xx status.
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      const code = status === 404 ? 'NOT_FOUND' : 'BAD_REQUEST';
+      return reply.status(status).send({ error: { code, message: (err as Error).message } });
+    }
     req.log.error(err);
     return reply.status(500).send({ error: { code: 'INTERNAL', message: 'Internal error' } });
   });

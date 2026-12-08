@@ -7,7 +7,7 @@ import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.ts';
 import { openDatabase } from '../src/db.ts';
 import { SqliteCatalogRepository, toFtsQuery } from '../src/repository.ts';
-import { seedCatalog } from '../src/seed.ts';
+import { autoSeedIfEmpty, seedCatalog } from '../src/seed.ts';
 import { productIllustration } from '../src/media/illustrations.ts';
 import type { Product, ProductSearchResult } from '../src/contract.ts';
 
@@ -109,6 +109,35 @@ describe('catalog service', () => {
     const { body } = await get<{ items: Product[] }>(`/v1/products/${p.id}/related?limit=3`);
     assert.equal(body.items.length, 3);
     assert.ok(body.items.every((r) => r.category.slug === 'io-modules' && r.id !== p.id));
+  });
+
+  it('keeps Fastify client errors as 4xx instead of 500', async () => {
+    // A malformed JSON body makes Fastify raise FST_ERR_CTP_INVALID_JSON (400) into the error handler.
+    const db = openDatabase(':memory:');
+    const probe = buildApp(new SqliteCatalogRepository(db), { logLevel: 'silent' });
+    probe.post('/probe', async () => ({ ok: true }));
+    try {
+      const res = await probe.inject({ method: 'POST', url: '/probe', headers: { 'content-type': 'application/json' }, payload: '{not json' });
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.json().error.code, 'BAD_REQUEST');
+    } finally {
+      await probe.close();
+    }
+  });
+
+  it('auto-seed never touches a non-empty database, even when media is missing', () => {
+    const db = openDatabase(':memory:');
+    seedCatalog(db);
+    db.exec("UPDATE products SET title = 'Edited by a merchandiser' WHERE part_number = 'VX-IB16'");
+    const result = autoSeedIfEmpty(db, { mediaDir: path.join(os.tmpdir(), 'does-not-exist-' + Date.now()) });
+    assert.equal(result, null);
+    const row = db.prepare("SELECT title FROM products WHERE part_number = 'VX-IB16'").get() as { title: string };
+    assert.equal(row.title, 'Edited by a merchandiser');
+  });
+
+  it('auto-seed seeds an empty database', () => {
+    const db = openDatabase(':memory:');
+    assert.ok(autoSeedIfEmpty(db)!.products > 50);
   });
 
   it('sanitizes FTS queries', () => {

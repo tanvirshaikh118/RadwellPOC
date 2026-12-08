@@ -4,7 +4,8 @@ import { SearchBox } from '@/components/SearchBox';
 import { bffGet } from '@/lib/bff';
 
 export default async function HomePage() {
-  const nav = await bffGet<NavigationVM>('/bff/navigation', { revalidate: 300 });
+  // The hero and search box must render even if navigation (catalog) is unavailable.
+  const nav = await bffGet<NavigationVM>('/bff/navigation', { revalidate: 300 }).catch(() => null);
 
   return (
     <div className="space-y-12">

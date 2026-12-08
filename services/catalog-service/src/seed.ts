@@ -230,6 +230,14 @@ export function isEmpty(db: DatabaseSync): boolean {
   return (db.prepare('SELECT COUNT(*) AS n FROM products').get() as { n: number }).n === 0;
 }
 
+/**
+ * Startup seeding: only ever seeds an EMPTY database. Existing data is never touched,
+ * whatever the state of the media directory (seedCatalog deletes all catalog rows).
+ */
+export function autoSeedIfEmpty(db: DatabaseSync, opts: { mediaDir?: string } = {}): { products: number; images: number } | null {
+  return isEmpty(db) ? seedCatalog(db, opts) : null;
+}
+
 // CLI: `npm run seed`
 if (import.meta.main) {
   const { config } = await import('./config.ts');

@@ -3,13 +3,16 @@ import { buildApp } from './app.ts';
 import { config } from './config.ts';
 import { openDatabase } from './db.ts';
 import { SqliteCatalogRepository } from './repository.ts';
-import { isEmpty, seedCatalog } from './seed.ts';
+import { autoSeedIfEmpty } from './seed.ts';
 
 const db = openDatabase(config.dbPath);
-// Dev convenience: (re)seed when the DB is empty or the media files are missing.
-if (config.autoSeed && (isEmpty(db) || !fs.existsSync(config.mediaDir))) {
-  const { products, images } = seedCatalog(db, { mediaDir: config.mediaDir });
-  console.log(`[catalog] seeded ${products} dev products, ${images} images`);
+// Dev convenience: seed an EMPTY database only. Never re-seed existing data —
+// seedCatalog deletes every catalog row first.
+const seeded = config.autoSeed ? autoSeedIfEmpty(db, { mediaDir: config.mediaDir }) : null;
+if (seeded) {
+  console.log(`[catalog] seeded ${seeded.products} dev products, ${seeded.images} images`);
+} else if (config.serveMedia && !fs.existsSync(config.mediaDir)) {
+  console.warn(`[catalog] media directory ${config.mediaDir} not found; run "npm run seed" to regenerate dev images`);
 }
 
 const app = buildApp(new SqliteCatalogRepository(db), {

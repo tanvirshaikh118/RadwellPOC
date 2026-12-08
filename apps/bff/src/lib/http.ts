@@ -1,5 +1,5 @@
 import { CircuitBreaker } from './circuit-breaker.ts';
-import { NotFoundError, UpstreamError } from './errors.ts';
+import { BadRequestError, NotFoundError, UpstreamError } from './errors.ts';
 
 export interface HttpClientOptions {
   service: string;
@@ -39,6 +39,11 @@ export class HttpClient {
           this.breaker.success();
           throw new NotFoundError(`${service}: ${url.pathname} not found`);
         }
+        if (res.status === 400 || res.status === 422) {
+          // Validation failure caused by the caller's input: surface as 400, don't retry, don't trip the breaker.
+          this.breaker.success();
+          throw new BadRequestError(`${service}: ${url.pathname} rejected the request (${res.status})`);
+        }
         if (res.status >= 500) throw new UpstreamError(service, `HTTP ${res.status}`);
         if (!res.ok) {
           // 4xx other than 404 is a bug in our request — don't retry, don't trip the breaker.
@@ -47,7 +52,7 @@ export class HttpClient {
         this.breaker.success();
         return (await res.json()) as T;
       } catch (err) {
-        if (err instanceof NotFoundError) throw err;
+        if (err instanceof NotFoundError || err instanceof BadRequestError) throw err;
         if (err instanceof UpstreamError && !/HTTP 5\d\d/.test(err.message)) throw err;
         lastError = err;
       }

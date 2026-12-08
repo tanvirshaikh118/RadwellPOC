@@ -104,6 +104,45 @@ describe('BFF catalog routes', () => {
     assert.equal(res.json().error.code, 'UPSTREAM_UNAVAILABLE');
   });
 
+  it('decodes part numbers exactly once', async () => {
+    // Fastify already decodes the wildcard; a second decode would turn %25 into a URIError (500).
+    assert.equal((await bff().inject('/bff/pages/product/kinetica/50%25-X')).statusCode, 404);
+    // An encoded-but-valid part number still resolves.
+    const res = await bff().inject('/bff/pages/product/kinetica/KD%2DA010%2D4');
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.json<ProductPageVM>().partNumber, 'KD-A010-4');
+  });
+
+  it('answers 404 (not 502) for keys longer than the catalog allows', async () => {
+    assert.equal((await bff().inject(`/bff/pages/product/voltrex/${'X'.repeat(81)}`)).statusCode, 404);
+    assert.equal((await bff().inject(`/bff/pages/product/${'m'.repeat(61)}/VX-IB16`)).statusCode, 404);
+    assert.equal((await bff().inject(`/bff/manufacturers/${'m'.repeat(61)}`)).statusCode, 404);
+  });
+
+  it('maps a downstream 400 to 400 without retrying or tripping the breaker', async () => {
+    let calls = 0;
+    const fetch400 = (async () => {
+      calls++;
+      return new Response(JSON.stringify({ error: { code: 'BAD_REQUEST' } }), { status: 400 });
+    }) as typeof fetch;
+    const app = bff({ catalog: new HttpCatalogClient('http://catalog.test', fetch400) });
+    for (let i = 0; i < 6; i++) {
+      const res = await app.inject('/bff/search');
+      assert.equal(res.statusCode, 400);
+      assert.equal(res.json().error.code, 'BAD_REQUEST');
+    }
+    assert.equal(calls, 6); // one call per request (no retry) and the breaker never opened
+  });
+
+  it('keeps Fastify client errors as 4xx instead of 500', async () => {
+    // A malformed JSON body makes Fastify raise FST_ERR_CTP_INVALID_JSON (400) into the error handler.
+    const app = bff();
+    app.post('/probe', async () => ({ ok: true }));
+    const res = await app.inject({ method: 'POST', url: '/probe', headers: { 'content-type': 'application/json' }, payload: '{not json' });
+    assert.equal(res.statusCode, 400);
+    assert.equal(res.json().error.code, 'BAD_REQUEST');
+  });
+
   it('rejects invalid query params', async () => {
     assert.equal((await bff().inject('/bff/search?page=-1')).statusCode, 400);
   });

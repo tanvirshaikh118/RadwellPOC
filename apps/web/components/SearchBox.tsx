@@ -10,6 +10,7 @@ export function SearchBox({ defaultValue, large = false }: { defaultValue?: stri
         defaultValue={defaultValue}
         placeholder="Search part number, e.g. KD-A010-4"
         autoComplete="off"
+        maxLength={100}
         className={`w-full rounded-l-lg border border-slate-300 bg-white px-4 text-slate-900 placeholder:text-slate-400 focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-100 ${large ? 'py-3.5 text-lg' : 'py-2'}`}
       />
       <button

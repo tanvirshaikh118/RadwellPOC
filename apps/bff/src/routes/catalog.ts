@@ -9,11 +9,16 @@ import {
 } from '@parts/contracts';
 import type { Product } from '@parts/catalog-service/contract';
 import type { Deps } from '../app.ts';
+import { NotFoundError } from '../lib/errors.ts';
 import { toCard, toCategoryTree, toFacet, toImages, toOffer } from '../mappers.ts';
 import type { Price } from '../clients/pricing-client.ts';
 import type { Availability } from '../clients/inventory-client.ts';
 
 const MINUTE = 60_000;
+
+/** Same limits the Catalog service enforces (manufacturer ≤ 60, part number 1–80). */
+const isValidSlug = (s: string) => s.length > 0 && s.length <= 60;
+const isValidPartNumber = (s: string) => s.length > 0 && s.length <= 80;
 
 /**
  * Public, non-personalised responses: let the CDN cache them briefly and serve stale while revalidating.
@@ -90,8 +95,12 @@ export async function catalogRoutes(app: FastifyInstance, deps: Deps) {
   app.get<{ Params: { manufacturer: string; '*': string } }>(
     '/bff/pages/product/:manufacturer/*',
     async (req, reply): Promise<ProductPageVM> => {
+      // Fastify has already URL-decoded both params (including the wildcard); decoding again
+      // would corrupt part numbers containing '%' or throw URIError.
       const manufacturer = req.params.manufacturer;
-      const partNumber = decodeURIComponent(req.params['*']);
+      const partNumber = req.params['*'];
+      // Values outside the catalog's limits cannot exist: answer 404 rather than relaying a 400 as an outage.
+      if (!isValidSlug(manufacturer) || !isValidPartNumber(partNumber)) throw new NotFoundError('invalid product key');
 
       const product: Product = await cache.getOrLoad(`product:${manufacturer}:${partNumber}`, MINUTE, () =>
         catalog.getProduct(manufacturer, partNumber),
@@ -136,6 +145,7 @@ export async function catalogRoutes(app: FastifyInstance, deps: Deps) {
 
   app.get<{ Params: { slug: string } }>('/bff/manufacturers/:slug', async (req, reply): Promise<ManufacturerPageVM> => {
     const slug = req.params.slug;
+    if (!isValidSlug(slug)) throw new NotFoundError('invalid manufacturer slug');
     const [m, facets] = await Promise.all([
       catalog.getManufacturer(slug),
       catalog.searchProducts({ manufacturer: slug, page: 1, pageSize: 1 }),

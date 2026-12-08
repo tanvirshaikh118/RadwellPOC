@@ -5,7 +5,7 @@ import type { CatalogClient } from './clients/catalog-client.ts';
 import type { InventoryClient } from './clients/inventory-client.ts';
 import type { PricingClient } from './clients/pricing-client.ts';
 import { TtlCache } from './lib/cache.ts';
-import { NotFoundError, UpstreamError } from './lib/errors.ts';
+import { BadRequestError, NotFoundError, UpstreamError } from './lib/errors.ts';
 import { catalogRoutes } from './routes/catalog.ts';
 
 export interface Deps {
@@ -34,6 +34,12 @@ export function buildApp(deps: Deps, opts: { logLevel?: string } = {}): FastifyI
   app.setErrorHandler((err, req, reply) => {
     if (err instanceof z.ZodError) return reply.status(400).send(apiError('BAD_REQUEST', z.prettifyError(err)));
     if (err instanceof NotFoundError) return reply.status(404).send(apiError('NOT_FOUND', 'Not found'));
+    if (err instanceof BadRequestError) return reply.status(400).send(apiError('BAD_REQUEST', 'Invalid request'));
+    // Fastify's own client errors (bad URL, unsupported content-type, …) keep their 4xx status.
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      return reply.status(status).send(apiError(status === 404 ? 'NOT_FOUND' : 'BAD_REQUEST', 'Invalid request'));
+    }
     if (err instanceof UpstreamError) {
       req.log.error({ err }, 'upstream failure');
       return reply.status(502).send(apiError('UPSTREAM_UNAVAILABLE', 'A required service is unavailable'));
